@@ -74,6 +74,7 @@ test(`${modelId} native streaming executes tools with search=${searchEnabled}`, 
     assert.ok(!JSON.stringify(observations).includes('gemini-local-test-key'));
     assert.equal(requests[0].url, `/v1beta/models/${modelId}:streamGenerateContent?alt=sse`);
     assert.equal(requests[0].body.generationConfig.thinkingConfig.thinkingLevel, thinkingLevel);
+    assert.equal(requests[0].body.generationConfig.thinkingConfig.thinkingBudget, undefined);
     assert.equal(requests[0].headers['x-goog-api-key'], 'gemini-local-test-key');
     assert.ok(requests[0].body.systemInstruction);
     assert.ok(!requests[0].body.tools[0].functionDeclarations.some(tool => tool.name === 'read_document'));

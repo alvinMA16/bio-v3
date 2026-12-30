@@ -1,5 +1,8 @@
 import { ServiceUnavailableException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
+import type { GenerateContentParameters } from '@google/genai';
+import type { Api, Context, Model, SimpleStreamOptions } from '@earendil-works/pi-ai';
+import { streamSimple as googleStreamSimple } from '@earendil-works/pi-ai/api/google-generative-ai';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import type { ModelProvider } from '@bio/contracts';
 import { join } from 'node:path';
@@ -14,9 +17,32 @@ const providers = {
   'openai-compatible': { prefix: 'LLM', baseUrl: '', model: '', contextWindow: 131072, thinkingFormat: undefined },
 } as const;
 
+const isGemini4OrHelium = (modelId: string) => /^gemini-(?:4-|helium(?:$|-))/.test(modelId.toLowerCase());
+
 export function supportsExplicitGeminiContextCache(modelId: string): boolean {
   // Gemini 4 / Helium models rely on automatic implicit caching and do not expose createCachedContent.
-  return !/^gemini-(?:4-|helium(?:$|-))/.test(modelId);
+  return !isGemini4OrHelium(modelId);
+}
+
+// Pi's built-in Google adapter only emits thinkingLevel for Gemini 3 / Gemma 4 and falls back to thinkingBudget otherwise.
+function gemini4ThinkingStream(model: Model<Api>, context: Context, options?: SimpleStreamOptions) {
+  return googleStreamSimple(model as Model<'google-generative-ai'>, context, {
+    ...options,
+    onPayload: async (payload, providerModel) => {
+      const base = payload as GenerateContentParameters;
+      const level = options?.reasoning ? options.reasoning.toUpperCase() : 'MINIMAL';
+      const normalized: GenerateContentParameters = {
+        ...base,
+        config: {
+          ...base.config,
+          thinkingConfig: options?.reasoning
+            ? { includeThoughts: true, thinkingLevel: level as never }
+            : { thinkingLevel: level as never },
+        },
+      };
+      return (await options?.onPayload?.(normalized, providerModel)) ?? normalized;
+    },
+  });
 }
 
 export async function createModelRuntime(config: ConfigService, cwd: string, requested?: ModelProvider, geminiStream?: ReturnType<GeminiContextCache['stream']>) {
@@ -30,11 +56,14 @@ export async function createModelRuntime(config: ConfigService, cwd: string, req
   if (!baseUrl || !modelId) throw new ServiceUnavailableException(`${profile.prefix}_BASE_URL and ${profile.prefix}_MODEL are required`);
   const providerId = `bio-${selected}`;
   const price = getModelPrice(modelId);
+  const customStream = selected === 'gemini'
+    ? (isGemini4OrHelium(modelId) ? gemini4ThinkingStream : geminiStream)
+    : undefined;
   // Isolate credentials and model discovery from the developer's global config.
   const modelRuntime = await ModelRuntime.create({ authPath: join(cwd, 'auth.json'), modelsPath: null, allowModelNetwork: false });
   modelRuntime.registerProvider(providerId, {
     api: selected === 'gemini' ? 'google-generative-ai' : 'openai-completions', baseUrl,
-    ...(selected === 'gemini' && geminiStream && supportsExplicitGeminiContextCache(modelId) ? { streamSimple: geminiStream } : {}),
+    ...(customStream ? { streamSimple: customStream } : {}),
     models: [{
       id: modelId, name: modelId, reasoning: selected === 'gemini' || !!profile.thinkingFormat, input: config.get<string>(`${profile.prefix}_SUPPORTS_IMAGES`, selected === 'gemini' ? 'true' : 'false') === 'true' ? ['text', 'image'] : ['text'],
       contextWindow: profile.contextWindow, maxTokens: 8192,
