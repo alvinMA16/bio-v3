@@ -210,7 +210,7 @@ for (const rejectCached of [false, true]) test(`real Pi/Google SDK cached tool l
   });
   try {
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
-    const config = new ConfigService({ GEMINI_API_KEY: 'sdk-test-key', GEMINI_BASE_URL: `http://127.0.0.1:${server.address().port}/v1beta`, AGENT_DATA_DIR: root });
+    const config = new ConfigService({ GEMINI_MODEL: 'gemini-3.8-flash', GEMINI_API_KEY: 'sdk-test-key', GEMINI_BASE_URL: `http://127.0.0.1:${server.address().port}/v1beta`, AGENT_DATA_DIR: root });
     factory = new PiSessionFactory(config, new AgentStorage(config), {});
     session = await factory.create(randomUUID(), undefined, () => {}, 'gemini', undefined, undefined, undefined, (type, data) => {
       observations.push({ type, ...data }); if (type === 'model.cache' && data.action === 'created') ready();
@@ -235,6 +235,44 @@ for (const rejectCached of [false, true]) test(`real Pi/Google SDK cached tool l
     }
     assert.equal(session.messages.at(-1).stopReason, 'stop');
     assert.ok(!session.messages.some(m => m.customType === 'bio_runtime_context'));
+  } finally {
+    session?.dispose(); await factory?.onModuleDestroy();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('gemini-helium skips explicit caches.create while keeping bio_runtime_context trailing for implicit caching', { timeout: 20000 }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'bio-helium-cache-'));
+  const generations = [], cacheRequests = [];
+  let session, factory;
+  const server = createServer(async (req, res) => {
+    let raw = ''; for await (const chunk of req) raw += chunk;
+    const body = raw ? JSON.parse(raw) : {};
+    if (req.url === '/v1beta/cachedContents') {
+      cacheRequests.push(body);
+      res.writeHead(400, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { code: 400, message: 'Explicit caching unsupported' } }));
+      return;
+    }
+    generations.push(body);
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(`data: ${JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: '收到。' }] }, finishReason: 'STOP' }],
+      usageMetadata: { promptTokenCount: 6000, candidatesTokenCount: 2, totalTokenCount: 6002 } })}\n\n`);
+  });
+  try {
+    server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    const config = new ConfigService({ GEMINI_API_KEY: 'sdk-test-key', GEMINI_BASE_URL: `http://127.0.0.1:${server.address().port}/v1beta`, AGENT_DATA_DIR: root });
+    factory = new PiSessionFactory(config, new AgentStorage(config), {});
+    session = await factory.create(randomUUID(), undefined, () => {}, 'gemini');
+    await session.prompt('第一轮');
+    await session.prompt('第二轮');
+    assert.equal(cacheRequests.length, 0);
+    assert.equal(generations.length, 2);
+    for (const p of generations) {
+      assert.equal(p.cachedContent, undefined);
+      assert.ok(p.contents.at(-1).parts[0].text.startsWith('{"type":"bio_runtime_context"'));
+    }
   } finally {
     session?.dispose(); await factory?.onModuleDestroy();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve));

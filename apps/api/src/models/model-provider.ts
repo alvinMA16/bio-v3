@@ -10,9 +10,14 @@ import type { GeminiContextCache } from './gemini-context-cache.js';
 const providers = {
   deepseek: { prefix: 'DEEPSEEK', baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-flash', contextWindow: 131072, thinkingFormat: 'deepseek' },
   qwen: { prefix: 'QWEN', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen3.8-flash', contextWindow: 1000000, thinkingFormat: 'qwen' },
-  gemini: { prefix: 'GEMINI', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-3.8-flash', contextWindow: 1048576, thinkingFormat: undefined },
+  gemini: { prefix: 'GEMINI', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-helium', contextWindow: 1048576, thinkingFormat: undefined },
   'openai-compatible': { prefix: 'LLM', baseUrl: '', model: '', contextWindow: 131072, thinkingFormat: undefined },
 } as const;
+
+export function supportsExplicitGeminiContextCache(modelId: string): boolean {
+  // Gemini 4 / Helium models rely on automatic implicit caching and do not expose createCachedContent.
+  return !/^gemini-(?:4-|helium(?:$|-))/.test(modelId);
+}
 
 export async function createModelRuntime(config: ConfigService, cwd: string, requested?: ModelProvider, geminiStream?: ReturnType<GeminiContextCache['stream']>) {
   const selected = requested ?? config.get<string>('MODEL_PROVIDER', 'gemini');
@@ -29,7 +34,7 @@ export async function createModelRuntime(config: ConfigService, cwd: string, req
   const modelRuntime = await ModelRuntime.create({ authPath: join(cwd, 'auth.json'), modelsPath: null, allowModelNetwork: false });
   modelRuntime.registerProvider(providerId, {
     api: selected === 'gemini' ? 'google-generative-ai' : 'openai-completions', baseUrl,
-    ...(selected === 'gemini' && geminiStream ? { streamSimple: geminiStream } : {}),
+    ...(selected === 'gemini' && geminiStream && supportsExplicitGeminiContextCache(modelId) ? { streamSimple: geminiStream } : {}),
     models: [{
       id: modelId, name: modelId, reasoning: selected === 'gemini' || !!profile.thinkingFormat, input: config.get<string>(`${profile.prefix}_SUPPORTS_IMAGES`, selected === 'gemini' ? 'true' : 'false') === 'true' ? ['text', 'image'] : ['text'],
       contextWindow: profile.contextWindow, maxTokens: 8192,
@@ -40,7 +45,7 @@ export async function createModelRuntime(config: ConfigService, cwd: string, req
   await modelRuntime.setRuntimeApiKey(providerId, apiKey);
   const model = modelRuntime.getModel(providerId, modelId);
   if (!model) throw new ServiceUnavailableException('Agent model is unavailable');
-  // Gemini 3.8 rejects MINIMAL, which Pi emits for thinkingLevel: 'off'.
-  const thinkingLevel: 'low' | 'off' = selected === 'gemini' && modelId === 'gemini-3.8-flash' ? 'low' : 'off';
+  // Gemini 3.8 Flash and Gemini 4 Hydrogen reject MINIMAL, which Pi emits for thinkingLevel: 'off'.
+  const thinkingLevel: 'low' | 'off' = selected === 'gemini' && (modelId === 'gemini-3.8-flash' || modelId === 'gemini-4-hydrogen') ? 'low' : 'off';
   return { modelRuntime, model, thinkingLevel };
 }

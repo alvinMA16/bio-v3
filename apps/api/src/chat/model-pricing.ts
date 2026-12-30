@@ -7,6 +7,21 @@ interface ModelPrice {
 }
 
 const USD_PER_MILLION_TOKENS: Record<string, ModelPrice> = {
+  'gemini-helium': {
+    cacheHitInput: 0.075,
+    cacheMissInput: 1.5,
+    output: 7.5,
+  },
+  'gemini-4-helium': {
+    cacheHitInput: 0.075,
+    cacheMissInput: 1.5,
+    output: 7.5,
+  },
+  'gemini-4-hydrogen': {
+    cacheHitInput: 0.075,
+    cacheMissInput: 1.5,
+    output: 7.5,
+  },
   'deepseek-v4-flash': {
     cacheHitInput: 0.0028,
     cacheMissInput: 0.14,

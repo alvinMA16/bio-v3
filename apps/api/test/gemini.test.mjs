@@ -9,7 +9,8 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { ValidationPipe } from '@nestjs/common';
-import { createModelRuntime } from '../dist/models/model-provider.js';
+import { createModelRuntime, supportsExplicitGeminiContextCache } from '../dist/models/model-provider.js';
+import { getModelPrice } from '../dist/chat/model-pricing.js';
 import { CompleteChatDto } from '../dist/chat/dto/complete-chat.dto.js';
 import { AgentStorage } from '../dist/agent/agent-storage.js';
 import { PiSessionFactory } from '../dist/agent/pi-session.factory.js';
@@ -19,9 +20,20 @@ test('Gemini is accepted by request validation and requires its own key', async 
   const dto = await pipe.transform({ message: '你好', provider: 'gemini' }, { type: 'body', metatype: CompleteChatDto });
   assert.equal(dto.provider, 'gemini');
   await assert.rejects(createModelRuntime(new ConfigService({ GEMINI_API_KEY: ' ' }), tmpdir(), 'gemini'), /GEMINI_API_KEY is not configured/);
+  assert.equal(supportsExplicitGeminiContextCache('gemini-helium'), false);
+  assert.equal(supportsExplicitGeminiContextCache('gemini-4-helium'), false);
+  assert.equal(supportsExplicitGeminiContextCache('gemini-4-hydrogen'), false);
+  assert.equal(supportsExplicitGeminiContextCache('gemini-3.8-flash'), true);
+  assert.deepEqual(getModelPrice('gemini-helium'), { cacheHitInput: 0.075, cacheMissInput: 1.5, output: 7.5 });
 });
 
-for (const [modelId, thinkingLevel, searchEnabled] of [['gemini-3.8-flash', 'LOW', true], ['gemini-3-flash-preview', 'MINIMAL', true], ['gemini-3.8-flash', 'LOW', false]]) {
+for (const [modelId, thinkingLevel, searchEnabled] of [
+  ['gemini-helium', 'MINIMAL', true],
+  ['gemini-helium', 'MINIMAL', false],
+  ['gemini-4-hydrogen', 'LOW', true],
+  ['gemini-3.8-flash', 'LOW', true],
+  ['gemini-3-flash-preview', 'MINIMAL', true],
+]) {
 test(`${modelId} native streaming executes tools with search=${searchEnabled}`, { timeout: 20000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'bio-gemini-'));
   const requests = [];

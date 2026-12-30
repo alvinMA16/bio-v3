@@ -175,9 +175,9 @@ CONNECT tunnels; TLS still terminates at Google. Qwen, DeepSeek and voice provid
 domains listed in `NO_PROXY` keep their direct route. Recreate the API container
 after environment changes; a plain container restart retains its old environment.
 Validate real streaming and tool calls before switching the default model.
-For `gemini-3.8-flash`, the model adapter selects LOW thinking for both interactive
-sessions and memory organization: this model rejects the MINIMAL level Pi sends
-when thinking is off. Earlier Gemini Flash models retain their existing setting.
+For `gemini-3.8-flash` and `gemini-4-hydrogen`, the model adapter selects LOW thinking for both interactive
+sessions and memory organization because these models reject the MINIMAL level Pi sends
+when thinking is off. `gemini-helium` (default) and earlier Gemini Flash models use MINIMAL thinking.
 
 Interactive Gemini sessions enable native Google Search by default. Set
 `GEMINI_GOOGLE_SEARCH_ENABLED=false` to disable it, including when using a model
@@ -278,9 +278,11 @@ the Calendar reference and directory ownership are documented in
 ## Gemini stable-prefix cache
 
 Native Gemini sessions append fresh `bio_runtime_context` after conversation/tool
-history. Explicit caching is enabled by default; set
+history so both implicit and explicit prefix caches remain stable. For models that expose
+`createCachedContent` (such as `gemini-3.8-flash`), explicit caching is enabled by default; set
 `GEMINI_CONTEXT_CACHE_ENABLED=false` to disable explicit caching while retaining
-the context layout. Stable system instructions, tool configuration and a historical
+the context layout. Gemini 4 / Helium models (`gemini-helium`, `gemini-4-*`) use automatic
+implicit caching and skip explicit `caches.create` calls automatically. Stable system instructions, tool configuration and a historical
 prefix are prepared in the background after a successful completion. Dynamic
 runtime state remains outside the cache. Caches have a 10-minute TTL and are
 isolated by account/conversation, model, endpoint and credential. Prefix changes
